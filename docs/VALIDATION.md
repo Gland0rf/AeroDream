@@ -11,16 +11,20 @@ values, shader menus, and English/German option labels. Run
 compilation and vertex/fragment linking. On Windows,
 `python tools/validate.py --driver` uses a hidden OpenGL context without extra
 Python dependencies. These checks cover three dimensions, all quality presets,
-oldPBR/LabPBR modes, both loader macro paths, the three palettes, photo autofocus
-and manual focus, temporal sampling on the Performance preset, and disabled effects.
+oldPBR/LabPBR modes, both loader macro paths, the three palettes, photo framing
+with and without star trails, temporal sampling on Performance, and disabled
+effects. The Iris voxel variant also compiles and links a compute program in
+each dimension.
 
 `python tools/render_checks.py` additionally renders numerical probes to an
 offscreen floating-point framebuffer on Windows: full/new moon visibility,
 climate weights, both-hand lighting, underwater shadow occlusion, LabPBR material
 decoding and dimension skies. They also check colored-glass transmission versus
 opaque occlusion, water height/normal consistency, empty/disoccluded temporal
-history, jitter cycle centering, cloud volume bounds, focus blur and local light
-color. These are synthetic probes, not Minecraft captures.
+history, jitter cycle centering, cloud volume bounds, torch flicker, glass
+roughness, star trails and local light color. Additional probes check the
+valley fog height range, storm and lightning strength, underwater optical path
+length, and voxel lighting with and without a wall between a lamp and a cell.
 
 Local verification on 2026-11-24: all 1,224 Glass & Motion GLSL program variants
 compiled and linked on AMD Radeon PRO Graphics, OpenGL 4.6.0 compatibility driver
@@ -29,6 +33,34 @@ The 136 generated loader entry points and archive dependencies were verified.
 In-game support and FPS
 remain unmeasured. CI configuration uses glslang on Linux; the hosted CI run has
 not been executed as part of this local change.
+
+Local verification on 2026-12-17 for the lighting and Photo Mode changes passed
+all 1,224 GLSL variants on the same driver, all offscreen GPU checks, and all eight
+tooling tests. A synthetic depth probe also verified heat shimmer with a visible
+source, a foreground occluder, a submerged camera, and without a heat source.
+
+The valley fog, storm, water optics and voxel update passed 1,275 graphics
+variants and three voxel compute variants. The offscreen checks also drew a
+lamp and wall through the shadow vertex shader, ran the voxel compute pass and
+verified that the wall blocked the light. The in-game checklist below remains
+open for loader compatibility, appearance and performance.
+
+## In-game results
+
+On 2026-12-23, Minecraft 26.3, Iris 1.11.7 and Sodium 0.9.2 rendered the pack
+on AMD Radeon PRO Graphics in an isolated single-player world. The default
+OpenGL 3.3 run used the regular lighting path. A test-only OpenGL 4.6 run
+exercised voxel lighting and its image and compute passes.
+
+- Compared foliage backlighting, torch flicker in both hands and on placed torches, cave adaptation, heat shimmer, and clear and rough glass in matched screenshots.
+- Checked that Photo Mode draws star trails and cinematic bars. A foreground masonry crop matched pixel for pixel with Photo Mode off and on.
+- Compared valley fog, rain and thunder, wispy and volumetric storm clouds, and terrain illumination during a summoned lightning strike.
+- Compared coastal, river and swamp water and captured both sides of the waterline. Retested the underwater reflection after improving the grazing-angle reflection.
+- An off-screen sea lantern added colored light with voxel lighting enabled. A solid divider blocked the contribution, reopening the divider restored it, and removing the lamp cleared it. Iris rendered the Nether and End and then returned to the Overworld with voxel lighting enabled.
+- Corrected the cloud toggle after Iris reported it as unrecognized. The revised pack loaded with the toggle available.
+
+The in-game run used vanilla textures. Resource-pack variations, OptiFine,
+and a frame-time benchmark remain pending.
 
 Shader entry points are generated from `shaders/program/*.glsl` using
 `python tools/build_entrypoints.py`. Edit shared programs, then regenerate; use
@@ -70,7 +102,15 @@ Check Minecraft's log for shader compilation errors after every pack reload.
 - [ ] Put warm lanterns, soul lanterns and froglights beside a pale floor: visible sources spread different colors. Check occlusion, then move each source off-screen to confirm fallback lighting remains readable.
 - [ ] Enable TAA, stand still, pan, sprint, switch dimensions and resize. Check thin grass, hand items, moving mobs, waves and sky for trails, shimmer or stale frames.
 - [ ] Toggle TAA off and compare FXAA. First frames, empty history and newly revealed surfaces should not blend with unrelated old colors.
-- [ ] Photo mode: focus on a near object, then a distant one; switch to manual focus. Focused edges should remain sharp, and cinematic bars must disappear when Photo Mode is off.
+- [ ] Look toward the sun through leaves, grass and flower petals. Check the glow at dawn and dusk, then repeat under a roof and in rain.
+- [ ] Compare a held torch, a placed torch and a sea lantern. Torch light should fluctuate gently. Walk into a cave and back out to check that dark tones adjust gradually.
+- [ ] View distant terrain just above visible lava and magma. Compare Heat Shimmer on and off, and check that a closer pillar stays steady.
+- [ ] Compare smooth and rough glass in front of a bright object on Dream. With material maps enabled, fully smooth texels should stay sharp.
+- [ ] Enable Photo Mode and Star Trail Length on a clear night. Verify that only the stars form arcs, foreground detail stays sharp, and turning Photo Mode off restores point stars and removes the bars.
+- [ ] Follow valley fog along a lowland river at dawn or in rain. Climb above the fog and look down, then check a covered cave and repeat with Valley Fog set to zero.
+- [ ] Compare clear weather, rain and thunder. Watch flat and volumetric clouds during a real lightning strike in Iris. Confirm the extra illumination disappears at zero strength.
+- [ ] Swim across a shallow coast, a river and a swamp. Look through the water surface from below, then cross the surface and verify the fog and water color transition.
+- [ ] Enable Voxel Lighting on Iris. Put a soul lantern just outside the view and compare the color on a wall with and without a solid divider. Move across a chunk boundary, remove the lamp and switch dimensions to check that old light clears.
 
 Handheld lighting is intentionally unshadowed and may reach through nearby walls.
 Reflections use only visible geometry; puddles are surface shading, not fluid blocks.

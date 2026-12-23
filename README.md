@@ -9,13 +9,16 @@ underwater light shafts, dimension styling, handheld light, moon phases,
 shooting stars, and optional resource-pack material maps.
 Glass & Motion extends it with stained-glass shadows, volumetric clouds,
 weather-driven gusts, geometric water waves, visible-source colored block light,
-optional temporal anti-aliasing, and photo depth of field.
+optional temporal anti-aliasing, and cinematic framing. The latest effects add
+foliage backlighting, torch flicker, cave adaptation, heat shimmer, frosted
+reflections and photo star trails. Valley fog, storm fronts, biome-dependent
+water optics and optional Iris voxel lighting expand the atmospheric effects.
 
 ## Features
 
 - Clear water with waves, screen-space reflections, refraction and shoreline foam
 - Animated lakebed caustics, underwater bubbles and shadow-tested underwater sunlight
-- Rooted foliage wind, translucent leaves, moving cloud shadows and dew sparkle
+- Rooted foliage wind, backlit grass, leaves and petals, moving cloud shadows and dew sparkle
 - Rain rings, wet surface gloss, and irregular puddles that grow and dry with wetness
 - Climate-aware haze: humid jungle air, warmer dry horizons and crisp cold/high terrain
 - Pastel sunsets, blue hour, after-rain rainbows, moon phases and rare shooting stars
@@ -28,7 +31,13 @@ optional temporal anti-aliasing, and photo depth of field.
 - Weather gusts and small water height waves with matching reflection normals
 - Depth-tested colored light from visible lamps and material-map emission
 - Optional TAA with camera reprojection, neighborhood clipping and depth rejection
-- Photo mode with automatic/manual focus, depth of field and optional cinematic bars
+- Gradual eye adaptation in Overworld caves and gentle flicker from flame lights
+- Optional heat shimmer over visible lava and magma and rough glass reflections
+- Photo mode with optional star trails and cinematic bars
+- Drifting lowland fog that catches sunlight, lightning and nearby voxel lights
+- Dark storm fronts, wind-driven rain and lightning illumination on Iris
+- Clear shallows, murkier river and swamp water, and a visible underwater surface
+- Optional local colored voxel lighting with solid blocks casting shadows
 
 ## Visual styles and quality
 
@@ -49,6 +58,10 @@ bright blues; **Tropical Aero** favors turquoise; **Soft Dream** uses gentle pas
 | Cloud shape | Off | Wisps | Volume, 20 steps |
 | Visible-source colored block light | Off | 12 samples | 24 samples |
 | Temporal anti-aliasing | Off | Off | On |
+| Heat shimmer | Off | Low | Medium |
+| Valley fog | Off | Low, 8 steps | Medium, 12 steps |
+| Storm fronts | Low | Medium | High |
+| Voxel lighting | Opt-in on Iris | Opt-in on Iris | Opt-in on Iris |
 | Photo mode | Off by default | Off by default | Off by default |
 
 Material maps stay opt-in across all presets because the correct format depends
@@ -60,10 +73,28 @@ cloud integration also runs for reflections and can be expensive. You can enable
 **Temporal Anti-Aliasing** independently under **Lighting & Shine**. It replaces
 FXAA while active. Wind and water movement can be reduced independently.
 
-Enable **Photo Mode** in its own menu to use depth of field. Autofocus follows
-the smoothed center-screen distance; disable it to choose a manual distance in
-blocks. **Photo Blur Strength** controls blur, and **Cinematic Bars** controls
-framing. Photo mode does not pause the game or hide the HUD; use F1 for captures.
+Enable **Photo Mode** and set **Star Trail Length** above zero for a simulated
+long exposure on clear Overworld nights. **Cinematic Bars** adjusts the framing.
+Use F1 to hide the HUD and F2 to capture a screenshot.
+
+Adjust **Foliage Translucency** under **Nature**, **Torch Flicker** and
+**Cave-Aware Exposure** under **Lighting & Shine**, and **Heat Shimmer** under
+**Performance**. Placed flame lights use visible-source colored lighting to
+spread the flicker to nearby surfaces.
+
+**Valley Fog** models a drifting layer around Y53–92, with more mist near dawn
+or when the air is wet. **Storm Fronts** changes cloud density and adds slanted
+rain. **Lightning Illumination** controls the light from Minecraft lightning on
+Iris. **Water Optics** controls depth and turbidity, including the view upward
+through the water's underside. The biome tint blends as you move between biomes.
+
+Enable **Voxel Lighting (Iris)** under **Lighting & Shine** to light surfaces
+from nearby off-screen lamps. A camera-local grid traces up to six blocks from
+mapped emitters and checks solid terrain along the path. It keeps one emitter
+per six-block-wide region. Thin geometry and the unrendered parts of chunks can
+produce approximate shadows. The visible-source lighting setting remains
+available for resource-pack emission and other loaders. The voxel option uses
+Iris custom images, compute shaders and reversed shadow culling. [Iris custom images](https://shaders.properties/current/reference/buffers/custom_images/)
 
 ## Installation and compatibility
 
@@ -75,15 +106,20 @@ The pack targets the Iris/OptiFine shader interface with GLSL 3.30 compatibility
 shaders. Separate entry points cover the Overworld, Nether and End. Custom
 dimensions use the loader's fallback and may need their own mapping.
 
-**Exact Minecraft/loader versions have not yet been verified in-game for this
-update.** Source and GLSL compilation checks are separate from runtime support.
-The [validation record](docs/VALIDATION.md) tracks the checks needed before release.
+The recent lighting, weather, water and Photo Mode changes were tested in
+Minecraft 26.3 with Iris 1.11.7 and Sodium 0.9.2. The broader loader and FPS
+matrix remains open. See the [validation record](docs/VALIDATION.md).
 
 ## Resource-pack materials
 
 With vanilla textures, leave **Material Format** set to **Off**. With a material
 resource pack, select **oldPBR** or **LabPBR 1.3** to match its maps; formats cannot
 be detected automatically. Normal intensity and material shine are adjustable.
+
+**Glass Roughness** is off by default. With material maps enabled, the red
+smoothness channel controls which texels frost. White keeps reflections sharp,
+while darker values scatter more. With material maps off, the setting applies
+uniformly to glass. Dream includes reflected scene detail when it is visible.
 
 | Format | Normal map | Specular map |
 |---|---|---|
@@ -101,8 +137,8 @@ Biome transitions use loader-side [custom uniforms](https://shaders.properties/c
 ## Screenshots and performance results
 
 Use the [preset comparison viewer](docs/showcase.html) for matching in-game
-captures of noon, sunset, rain, underwater, caves, Nether and End. Screenshots
-have not yet been captured for this update; empty slots say so explicitly.
+captures of noon, sunset, rain, underwater, caves, Nether and End. The
+in-game tests used controlled scenes, and the preset showcase captures are pending.
 
 Measured FPS and tested hardware are also pending. The
 [capture and benchmark protocol](docs/VALIDATION.md) describes consistent
@@ -117,9 +153,9 @@ python -m unittest discover -s tools -p "test_*.py"
 python tools/validate.py --compile
 ```
 
-`--compile` needs `glslangValidator`; on Windows, `--driver` instead uses a hidden
-OpenGL driver context without Python dependencies. CI compiles and links all
-dimension/preset/material combinations and checks menus, profiles and translations.
+`--compile` needs `glslangValidator`. On Windows, `--driver` uses a hidden OpenGL
+driver context without Python dependencies. CI compiles and links the
+dimension, preset and material combinations and the Iris voxel compute shader.
 Edit shared programs in `shaders/program`, libraries in `shaders/lib`, and run
 `python tools/build_entrypoints.py` after adding programs.
 

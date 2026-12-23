@@ -1,6 +1,7 @@
 #include "/lib/common.glsl"
 #include "/lib/waterlife.glsl"
 #include "/lib/reflections.glsl"
+#include "/lib/voxellight.glsl"
 uniform sampler2D colortex0;
 uniform sampler2D colortex1;
 uniform sampler2D depthtex0;
@@ -23,10 +24,19 @@ layout(location = 1) out vec4 opaqueScene;
 void main() {
     vec4 scene = texture(colortex0, texcoord);
     float receiverDepth = texture(depthtex0, texcoord).r;
-    if (receiverDepth < 0.99999 && COLORED_LIGHT_STRENGTH > 0.001) {
+    bool localLight = COLORED_LIGHT_STRENGTH > 0.001;
+#ifdef AERO_VOXEL_ACTIVE
+    localLight = localLight || VOXEL_LIGHT_STRENGTH > 0.001;
+#endif
+    if (receiverDepth < 0.99999 && localLight) {
         vec3 center = aeroUnproject(texcoord, receiverDepth, gbufferProjectionInverse);
         vec3 normal = normalize(texture(colortex1, texcoord).rgb * 2.0 - 1.0);
         vec3 illumination = aeroColoredBlockLight(texcoord, center, normal);
+#ifdef AERO_VOXEL_ACTIVE
+        vec3 playerPos = (gbufferModelViewInverse * vec4(center, 1.0)).xyz;
+        vec3 voxelLight = aeroVoxelLight(playerPos + normal * 0.48);
+        illumination = max(illumination, voxelLight * 1.25);
+#endif
         scene.rgb += (scene.rgb * 0.65 + vec3(0.12)) * illumination;
     }
 #if PUDDLE_QUALITY > 0 && AERO_DIMENSION == 0
@@ -50,7 +60,7 @@ void main() {
         vec4 hit = aeroScreenReflection(colortex0, depthtex0, gbufferProjection,
                                         gbufferProjectionInverse,
                                         viewPos + mat3(gbufferModelView) * N * 0.06,
-                                        normalize(mat3(gbufferModelView) * reflected));
+                                        normalize(mat3(gbufferModelView) * reflected), 0.0);
         reflection = mix(reflection, hit.rgb, hit.a);
 #endif
         float fresnel = 0.035 + 0.965 * pow(1.0 - aeroSat(dot(N, V)), 5.0);

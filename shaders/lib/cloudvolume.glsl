@@ -22,7 +22,7 @@ float aeroCloudDensity3(vec3 world, float time) {
     float shape = smoothstep(0.0, 0.20, h) * (1.0 - smoothstep(0.52, 1.0, h));
     vec3 p = world * vec3(0.038, 0.052, 0.038) + vec3(time * 0.030, 0.0, time * 0.015);
     float erosion = aeroNoise3(p);
-    return max(coverage * shape - erosion * 0.25, 0.0) * 0.065;
+    return max(coverage * shape - erosion * 0.25, 0.0) * (0.065 + aeroStormStrength() * 0.045);
 }
 
 // Front-to-back integration of a real 62-block-thick world-space volume.
@@ -50,6 +50,7 @@ vec4 aeroVolumeClouds(vec3 ray, vec3 sunDir, float time, float maxDistance) {
     vec3 litColor = mix(vec3(0.24, 0.34, 0.53), vec3(1.04, 1.02, 0.99), daylight);
     litColor = mix(litColor, vec3(1.0, 0.73, 0.65), twilight * daylight * PASTEL_SUNSETS * 0.48);
     litColor = mix(litColor, vec3(0.58, 0.66, 0.74), rainStrength * daylight * 0.66);
+    litColor *= mix(vec3(1.0), vec3(0.43, 0.50, 0.63), aeroStormStrength());
     for (int i = 0; i < CLOUD_SAMPLES; i++) {
         vec3 world = cameraPosition + ray * (entry + (float(i) + 0.5) * stepLength);
         float density = aeroCloudDensity3(world, time);
@@ -59,6 +60,7 @@ vec4 aeroVolumeClouds(vec3 ray, vec3 sunDir, float time, float maxDistance) {
         float selfShadow = exp(-towardLight * 22.0);
         float topLight = smoothstep(174.0, 232.0, world.y);
         vec3 scattering = litColor * (0.42 + 0.40 * selfShadow + 0.18 * topLight);
+        scattering += vec3(0.65, 0.80, 1.0) * aeroLightningAt(world - cameraPosition);
         scattering += vec3(0.78, 0.88, 1.0) * pow(max(dot(ray, lightDir), 0.0), 14.0)
                     * selfShadow * daylight * 0.12;
         radiance += transmittance * opacity * scattering;

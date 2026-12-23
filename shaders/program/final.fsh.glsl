@@ -1,7 +1,6 @@
 #include "/lib/common.glsl"
 
 uniform sampler2D colortex3; // Resolved HDR image; alpha stores temporal depth
-#include "/lib/photo.glsl"
 in vec2 texcoord;
 layout(location = 0) out vec4 finalColor;
 
@@ -50,7 +49,6 @@ vec3 aeroFxaa(vec2 uv) {
 void main() {
     vec2 uv = texcoord;
     vec3 scene = aeroFxaa(uv);
-    scene = aeroPhotoColor(uv, scene);
     // Soft filmic highlight rolloff; maintain bright white clouds and cyan.
     scene = aeroToneMap(scene);
     scene = aeroSaturateColor(scene, AERO_SATURATION * aeroStyleSaturation());

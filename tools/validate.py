@@ -80,9 +80,18 @@ def expand(path, options, stack=()):
 def source(path, options, iris):
     expanded = expand(path, options)
     header, body = expanded.split("\n", 1)
-    macros = "#define MC_VERSION 12104\n"
+    macros = "#define MC_VERSION 12104\n#define MC_GL_VERSION 460\n"
     if iris:
-        macros += "#define IS_IRIS\n"
+        macros += (
+            "#define IS_IRIS\n"
+            "#define IRIS_FEATURE_CUSTOM_IMAGES\n"
+            "#define IRIS_FEATURE_COMPUTE_SHADERS\n"
+            "#define IRIS_FEATURE_REVERSED_CULLING\n"
+            "#define MC_RENDER_STAGE_TERRAIN_SOLID 10\n"
+            "#define MC_RENDER_STAGE_TERRAIN_CUTOUT_MIPPED 11\n"
+            "#define MC_RENDER_STAGE_TERRAIN_CUTOUT 12\n"
+            "#define MC_RENDER_STAGE_TERRAIN_TRANSLUCENT 18\n"
+        )
     return header + "\n" + macros + body
 
 
@@ -130,14 +139,18 @@ def variants():
         yield f"{profile}/maps{material}/{'Iris' if iris else 'OptiFine'}", options, iris
     for style in (1, 2):
         yield f"DREAM/style{style}", profile_options("DREAM") | {"AERO_STYLE": str(style), "MATERIAL_MAPS": "2"}, True
-    for autofocus in ("on", "off"):
-        yield f"photo/autofocus-{autofocus}", profile_options("DREAM") | {
-            "AERO_PHOTO_MODE": "on", "PHOTO_AUTOFOCUS": autofocus, "PHOTO_LETTERBOX": "0.10",
-            "MATERIAL_MAPS": "2"}, True
+    for trail_length in ("0.00", "1.00"):
+        yield f"photo/trails-{trail_length}", profile_options("DREAM") | {
+            "AERO_PHOTO_MODE": "on", "PHOTO_STAR_TRAILS": trail_length, "PHOTO_LETTERBOX": "0.10",
+            "GLASS_ROUGHNESS": "0.65", "MATERIAL_MAPS": "2"}, True
     yield "temporal/Performance", profile_options("PERFORMANCE") | {"TAA_ENABLED": "1"}, True
+    yield "DREAM/voxel-light", profile_options("DREAM") | {"AERO_VOXEL_LIGHT": "on"}, True
     disabled = {key: "off" for key, values in option_values().items() if values == ["on", "off"]}
     disabled.update({"SHADOW_QUALITY": "0", "PUDDLE_QUALITY": "0", "BUBBLE_QUALITY": "0", "RIPPLE_QUALITY": "0",
-                     "TAA_ENABLED": "0", "COLORED_LIGHT_STRENGTH": "0.00", "WATER_SURFACE_MOTION": "0.00"})
+                     "TAA_ENABLED": "0", "COLORED_LIGHT_STRENGTH": "0.00", "WATER_SURFACE_MOTION": "0.00",
+                     "TORCH_FLICKER": "0.00", "HEAT_SHIMMER": "0.00", "GLASS_ROUGHNESS": "0.00",
+                     "VALLEY_FOG": "0.00", "STORM_FRONTS": "0.00", "LIGHTNING_INTENSITY": "0.00",
+                     "WATER_OPTICS": "0.00"})
     yield "effects-disabled", profile_options("PERFORMANCE") | disabled, True
 
 
@@ -145,14 +158,22 @@ class Glslang:
     def __init__(self, executable):
         self.executable = executable
 
-    def link(self, vertex, fragment, label):
+    def run(self, stages, label):
         with tempfile.TemporaryDirectory(prefix="aerodream-glsl-") as folder:
-            paths = [Path(folder) / "shader.vert", Path(folder) / "shader.frag"]
-            for path, content in zip(paths, (vertex, fragment)):
+            paths = []
+            for suffix, content in stages:
+                path = Path(folder) / f"shader.{suffix}"
                 path.write_text(content, encoding="utf-8")
+                paths.append(path)
             result = subprocess.run([self.executable, "-l", *map(str, paths)], capture_output=True, text=True)
             if result.returncode:
                 raise RuntimeError(f"{label}\n{result.stdout}\n{result.stderr}")
+
+    def link(self, vertex, fragment, label):
+        self.run((("vert", vertex), ("frag", fragment)), label)
+
+    def compute(self, content, label):
+        self.run((("comp", content),), label)
 
 
 def main():
@@ -172,6 +193,7 @@ def main():
             raise SystemExit("glslangValidator is required (Windows alternative: --driver)")
         compiler = Glslang(executable)
     count = 0
+    compute_count = 0
     for label, options, iris in variants():
         for folder in ("world0", "world-1", "world1"):
             for vertex_path in sorted((SHADERS / folder).glob("*.vsh")):
@@ -179,8 +201,13 @@ def main():
                 compiler.link(source(vertex_path, options, iris), source(fragment_path, options, iris),
                               f"{folder}/{vertex_path.stem}/{label}")
                 count += 1
+            if options.get("AERO_VOXEL_LIGHT") == "on":
+                path = SHADERS / folder / "shadowcomp.csh"
+                compiler.compute(source(path, options, iris), f"{folder}/shadowcomp/{label}")
+                compute_count += 1
         print(f"Compiled and linked {label}", flush=True)
     print(f"Passed: {count} GLSL program variants", flush=True)
+    print(f"Passed: {compute_count} GLSL compute variants", flush=True)
 
 
 if __name__ == "__main__":

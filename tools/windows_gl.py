@@ -101,9 +101,17 @@ class WindowsGL:
         return shader
 
     def link(self, vertex, fragment, label):
+        program = self.link_stages(((vertex, 0x8B31, "vertex"), (fragment, 0x8B30, "fragment")), label)
+        self.delete_program(program)
+
+    def compute(self, content, label):
+        program = self.link_stages(((content, 0x91B9, "compute"),), label)
+        self.delete_program(program)
+
+    def link_stages(self, stages, label):
         program = self.create_program()
-        self.attach_shader(program, self.shader(vertex, 0x8B31, label + " vertex"))
-        self.attach_shader(program, self.shader(fragment, 0x8B30, label + " fragment"))
+        for content, kind, stage in stages:
+            self.attach_shader(program, self.shader(content, kind, f"{label} {stage}"))
         self.link_program(program)
         status = c.c_int()
         self.get_program(program, 0x8B82, c.byref(status))
@@ -111,4 +119,4 @@ class WindowsGL:
             log = c.create_string_buffer(32768)
             self.program_log(program, len(log), None, log)
             raise RuntimeError(f"{label}\n{log.value.decode()}")
-        self.delete_program(program)
+        return program

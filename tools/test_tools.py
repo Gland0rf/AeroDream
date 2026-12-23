@@ -62,10 +62,11 @@ class PackageTests(unittest.TestCase):
                 names = set(archive.namelist())
                 self.assertIn("README.md", names)
                 self.assertIn("docs/showcase.html", names)
+                self.assertIn("shaders/world0/shadowcomp.csh", names)
                 self.assertFalse(any(name.startswith(("tools/", ".git/", "dist/")) for name in names))
                 import re
                 for name in names:
-                    if name.startswith("shaders/") and name.endswith((".glsl", ".fsh", ".vsh")):
+                    if name.startswith("shaders/") and name.endswith((".glsl", ".fsh", ".vsh", ".csh")):
                         for include in re.findall(r'#include\s+"([^"]+)"', archive.read(name).decode("utf-8")):
                             target = "shaders/" + include.lstrip("/") if include.startswith("/") else str(Path(name).parent / include).replace("\\", "/")
                             self.assertIn(target, names, f"Missing packaged dependency of {name}")

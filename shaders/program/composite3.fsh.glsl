@@ -3,6 +3,9 @@
 #include "/lib/waterlife.glsl"
 #include "/lib/caustics.glsl"
 #include "/lib/underwater.glsl"
+#include "/lib/wateroptics.glsl"
+#include "/lib/voxellight.glsl"
+#include "/lib/valleyfog.glsl"
 
 /*
 const int colortex4Format = RGBA16F;
@@ -10,6 +13,7 @@ const int colortex4Format = RGBA16F;
 /* RENDERTARGETS: 4 */
 uniform sampler2D colortex0;
 uniform float wetness;
+uniform sampler2D colortex2; // Alpha marks heat or the depth of a water exit.
 uniform sampler2D colortex6;
 uniform sampler2D depthtex0;
 uniform mat4 gbufferProjectionInverse;
@@ -31,6 +35,34 @@ vec3 aeroViewPosAt(vec2 uv, float z) {
     uv -= aeroJitter(frameCounter, vec2(viewWidth, viewHeight));
     vec4 view = gbufferProjectionInverse * vec4(uv * 2.0 - 1.0, z * 2.0 - 1.0, 1.0);
     return view.xyz / max(abs(view.w), 0.0001);
+}
+
+vec2 aeroHeatUV(vec2 uv, float depth) {
+    if (HEAT_SHIMMER < 0.001 || isEyeInWater != 0 || textureLod(colortex2, uv, 0.0).a > 0.5) return uv;
+    float plume = 0.0;
+    float sourceDepth = 0.0;
+    for (int i = 1; i <= 6; i++) {
+        float fraction = float(i) / 6.0;
+        vec2 below = uv - vec2(0.0, fraction * 0.054);
+        if (below.y < 0.0) break;
+        if (textureLod(colortex2, below, 0.0).a < 0.5) continue;
+        float hotDepth = texture(depthtex0, below).r;
+        if (hotDepth >= depth || hotDepth >= 0.99999) continue;
+        float distanceToHeat = -aeroViewPosAt(below, hotDepth).z;
+        plume = (1.0 - fraction * fraction) * (1.0 - smoothstep(16.0, 62.0, distanceToHeat));
+        sourceDepth = hotDepth;
+        break;
+    }
+    if (plume < 0.001) return uv;
+
+    vec2 aspect = vec2(viewWidth / viewHeight, 1.0);
+    vec2 air = uv * aspect * 104.0;
+    float rise = frameTimeCounter * 3.8;
+    vec2 flow = vec2(aeroNoise(air + vec2(0.0, -rise)),
+                     aeroNoise(air + vec2(37.0, -rise * 0.81))) - 0.5;
+    vec2 warped = clamp(uv + flow * vec2(1.0, 0.48) * plume * HEAT_SHIMMER * 0.012 / aspect,
+                        vec2(0.001), vec2(0.999));
+    return texture(depthtex0, warped).r > sourceDepth ? warped : uv;
 }
 
 vec2 aeroSunScreen(vec3 sunDir, out float inFront) {
@@ -114,21 +146,49 @@ vec3 aeroAurora(vec3 ray) {
 #endif
 }
 
+float aeroStormRain(vec3 ray, float sceneDistance, float skyExposure) {
+    float storm = aeroStormStrength() * aeroLocalRain() * skyExposure;
+    if (storm < 0.01) return 0.0;
+    float streaks = 0.0;
+    for (int i = 0; i < 3; i++) {
+        float distanceToRain = 4.0 + float(i) * 4.0;
+        if (sceneDistance < distanceToRain) break;
+        vec3 world = cameraPosition + ray * distanceToRain;
+        float fall = world.y + frameTimeCounter * (10.0 + float(i));
+        vec2 column = (world.xz + fall * vec2(0.23, 0.12)) * 1.8;
+        vec2 cell = floor(column);
+        float seed = aeroHash(cell + float(i) * 7.9);
+        vec2 center = vec2(seed, aeroHash(cell + 53.4)) * 0.58 + 0.21;
+        float drop = 1.0 - smoothstep(0.035, 0.115, length(fract(column) - center));
+        float segment = fract(fall * 0.47 + seed);
+        streaks += drop * smoothstep(0.0, 0.11, segment)
+                 * (1.0 - smoothstep(0.19, 0.38, segment)) * (0.50 + seed * 0.50);
+    }
+    return min(streaks, 1.0) * storm;
+}
+
 void main() {
     vec2 uv = texcoord;
     float depth = texture(depthtex0, uv).r;
+    if (HEAT_SHIMMER > 0.001) {
+        uv = aeroHeatUV(uv, depth);
+        depth = texture(depthtex0, uv).r;
+    }
     vec3 source = max(texture(colortex0, uv).rgb, vec3(0.0));
     vec3 rayView = aeroViewRay(uv);
     vec3 rayWorld = normalize(mat3(gbufferModelViewInverse) * rayView);
     vec3 sunDir = aeroSunDir();
     float overworldSky = aeroOverworld();
     float isSky = step(0.99999, depth);
+    float waterExit = isEyeInWater == 1 ? max(-textureLod(colortex2, uv, 0.0).a, 0.0) : 0.0;
+    float sceneDistance = isSky > 0.5 ? 150.0 : length(aeroViewPosAt(uv, depth));
+    float skyExposure = smoothstep(0.24, 0.92, float(eyeBrightnessSmooth.y) / 240.0);
     vec3 scene = source;
 #if AERO_DIMENSION != 0
     if (isSky > 0.5) scene = aeroDimensionSky(rayWorld, frameTimeCounter);
 #endif
     // Do not evaluate two expensive cloud FBM layers for every ground pixel.
-    if (isSky > 0.5 && overworldSky > 0.001) {
+    if (isSky > 0.5 && overworldSky > 0.001 && waterExit <= 0.0) {
         scene = mix(scene, aeroSky(rayWorld, sunDir, frameTimeCounter), overworldSky);
         if (isEyeInWater == 0) {
             scene += aeroAfterRainRainbow(rayWorld, sunDir, wetness) * overworldSky;
@@ -137,8 +197,7 @@ void main() {
     }
 
     if (depth < 0.99999) {
-        vec3 pos = aeroViewPosAt(uv, depth);
-        float distanceToCamera = length(pos);
+        float distanceToCamera = sceneDistance;
         float fogFactor = 1.0 - exp(-pow(distanceToCamera / 150.0, 1.50) * FOG_STRENGTH * aeroFogDensity());
         fogFactor *= (0.88 + rainStrength * overworldSky * 0.55);
         if (fogFactor > 0.001) {
@@ -177,12 +236,16 @@ void main() {
 #endif
 
     if (isEyeInWater == 1) {
-        float underDist = depth < 0.99999 ? length(aeroViewPosAt(uv, depth)) : 130.0;
-        float fog = 1.0 - exp(-underDist * 0.055);
+        float exitDistance = waterExit / max(-rayView.z, 0.001);
+        float underDist = aeroWaterPath(isSky > 0.5 ? 130.0 : sceneDistance, exitDistance);
+        float turbidity = aeroWaterTurbidity();
+        float fog = 1.0 - exp(-underDist * (0.055 + turbidity * 0.10));
         vec3 aquaticTint = aeroPalette(vec3(0.56, 0.88, 1.05),
                                         vec3(0.49, 1.02, 0.98),
                                         vec3(0.66, 0.91, 1.04));
-        scene = mix(scene * aquaticTint, vec3(0.012, 0.22, 0.40), fog * 0.91);
+        vec3 wetTint = mix(aquaticTint, vec3(0.70, 0.84, 0.60), turbidity);
+        vec3 filterColor = exitDistance > 0.0 ? mix(vec3(1.0), wetTint, fog) : wetTint;
+        scene = mix(scene * filterColor, aeroWaterScatterColor(turbidity), fog * 0.91);
         // Transparent bubble outlines appear only when the camera is submerged
         // and only in front of actual scene geometry.
         scene += aeroUnderwaterBubbles(rayWorld, cameraPosition, underDist,
@@ -192,6 +255,15 @@ void main() {
         scene = mix(scene, vec3(0.92, 0.22, 0.02), 0.73);
     } else if (isEyeInWater == 3) {
         scene = mix(scene, vec3(0.79, 0.87, 0.92), 0.66);
+    } else if (overworldSky > 0.5) {
+        if (isSky < 0.5) {
+            float lightning = aeroLightningAt(rayWorld * sceneDistance) * skyExposure;
+            scene += (scene * 0.65 + vec3(0.19, 0.24, 0.32)) * lightning;
+        }
+        vec4 valley = aeroValleyFog(rayWorld, sceneDistance, sunDir, skyExposure);
+        scene = scene * (1.0 - valley.a) + valley.rgb;
+        float windRain = aeroStormRain(rayWorld, sceneDistance, skyExposure);
+        scene = mix(scene, vec3(0.57, 0.68, 0.82), windRain * 0.20);
     }
 
     // Dual-pass half-resolution bloom smooths lamps, water sparkles and sunshine.
@@ -224,15 +296,17 @@ void main() {
         scene *= 1.0 - AO_STRENGTH * ao * 0.070;
     }
 
-    // eyeBrightnessSmooth is already filtered by the game. A subtle exposure
-    // lift in caves avoids hard flashes and does not wash out daylight.
+    // Smoothed eye light drives cave adaptation as the camera moves between areas.
     float availableLight = clamp(max(float(eyeBrightnessSmooth.y),
                                      float(eyeBrightnessSmooth.x) * 0.60)
                                  / 240.0, 0.0, 1.0);
-    float cave = 1.0 - smoothstep(0.10, 0.76, availableLight);
-    float exposure = 1.0 + 0.23 * cave * EXPOSURE_ADAPT;
+    float cave = (1.0 - smoothstep(0.10, 0.76, availableLight)) * overworldSky;
+    if (isEyeInWater == 0) {
+        float shadowLift = 1.0 - smoothstep(0.06, 0.58, aeroLuma(scene));
+        scene *= 1.0 + 0.65 * cave * EXPOSURE_ADAPT * shadowLift;
+    }
 
     // HDR clean scene gets anti-aliased in final.fsh AFTER all sky/atmosphere
     // effects, so the sky/terrain silhouette is treated consistently.
-    sceneOut = vec4(max(scene * (1.04 * exposure), vec3(0.0)), 1.0);
+    sceneOut = vec4(max(scene * 1.04, vec3(0.0)), 1.0);
 }

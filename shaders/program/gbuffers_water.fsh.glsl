@@ -6,6 +6,7 @@
 #include "/lib/handlight.glsl"
 #include "/lib/shadows.glsl"
 #include "/lib/watermotion.glsl"
+#include "/lib/wateroptics.glsl"
 
 uniform sampler2D gtexture;
 uniform sampler2D colortex5; // Opaque scene snapshot (deferred stage).
@@ -24,8 +25,9 @@ in vec3 vWorldPos;
 in vec3 vViewPos;
 flat in int vMaterial;
 
-/* RENDERTARGETS: 0 */
+/* RENDERTARGETS: 0,2 */
 layout(location = 0) out vec4 fragColor;
+layout(location = 1) out vec4 heatData;
 
 vec3 fromScreen(vec2 uv, float depth) {
     return aeroUnproject(uv, depth, gbufferProjectionInverse);
@@ -45,9 +47,9 @@ vec3 aeroWaterNormal(vec2 p, float time) {
 }
 
 // Reflections of visible geometry, with analytic sky used as a fallback.
-vec4 aeroTraceReflection(vec3 origin, vec3 dir) {
+vec4 aeroTraceReflection(vec3 origin, vec3 dir, float roughness) {
     return aeroScreenReflection(colortex5, depthtex1, gbufferProjection,
-                                 gbufferProjectionInverse, origin, dir);
+                                 gbufferProjectionInverse, origin, dir, roughness);
 }
 
 // Minimal shadow check for caustics on the seabed (water itself does not
@@ -69,6 +71,7 @@ void main() {
     vec4 texel = texture(gtexture, vUV) * vColor;
     AeroMaterial mapped = aeroReadMaterial(vUV, vWorldPos, normalize(vNormal), texel.rgb);
     if (texel.a < 0.02) discard;
+    heatData = vec4(0.0, 0.0, 0.0, vMaterial == 10002 ? 1.0 : 0.0);
 
     vec3 sunDir = aeroSunDir();
     float overworld = aeroOverworld();
@@ -126,6 +129,34 @@ void main() {
 #endif
         vec3 scene = texture(colortex5, refrUV).rgb;
 
+        if (WATER_OPTICS > 0.0 && isEyeInWater == 1 && worldView.y < -0.015 && cascade < 0.45) {
+            // From below the surface, air is visible through Snell's window.
+            // Negative metadata stores the view-space depth of the water exit.
+            heatData.a = min(vViewPos.z, -0.001);
+            vec3 airRay = refract(-worldView, N, 1.333);
+            float window = smoothstep(0.62, 0.72, aeroSat(dot(N, worldView)));
+            vec3 outside = scene;
+            if (texture(depthtex1, refrUV).r > 0.9999 && dot(airRay, airRay) > 0.001) {
+                outside = aeroSky(airRay, sunDir, frameTimeCounter);
+            }
+            vec3 under = aeroWaterScatterColor(aeroWaterTurbidity());
+            vec3 inside = under * (0.50 + 0.30 * aeroSat(-N.y));
+#ifdef AERO_REFLECTIONS
+            vec3 reflectedDir = reflect(-worldView, N);
+            vec3 reflectedView = normalize(mat3(gbufferModelView) * reflectedDir);
+            vec4 submergedHit = aeroTraceReflection(vViewPos, reflectedView, 0.12);
+            inside = mix(inside, submergedHit.rgb * vec3(0.52, 0.83, 0.94), submergedHit.a * 0.85);
+#endif
+            // A rough surface softens the transition from reflected water to air.
+            float ripple = 0.65 + 0.35 * aeroNoise(worldXZ * 1.8 + frameTimeCounter * vec2(0.51, 0.30));
+            inside += under * ripple * (0.12 + 0.24 * window);
+            float rim = (1.0 - smoothstep(0.025, 0.22, abs(vWorldPos.y))) * WATER_OPTICS;
+            vec3 surface = mix(inside, outside, window);
+            surface += vec3(0.12, 0.24, 0.27) * rim * (0.35 + window * 0.65);
+            fragColor = vec4(max(surface, vec3(0.0)), 1.0);
+            return;
+        }
+
         // Real lakebed caustics while ABOVE water. This operates only where
         // visible opaque depth actually lies below a rendered water surface.
         float behindDepth = texture(depthtex1, refrUV).r;
@@ -159,12 +190,16 @@ void main() {
         vec3 waterDeep = aeroPalette(vec3(0.011, 0.20, 0.47),
                                      vec3(0.010, 0.32, 0.51),
                                      vec3(0.055, 0.29, 0.52));
+        float turbidity = aeroWaterTurbidity();
+        waterShallow = mix(waterShallow, vec3(0.22, 0.43, 0.27), turbidity);
+        coastAqua = mix(coastAqua, vec3(0.26, 0.47, 0.31), turbidity);
+        waterDeep = mix(waterDeep, aeroWaterScatterColor(turbidity), turbidity);
         float shallow = 1.0 - smoothstep(0.3, 5.0, verticalDepth);
         waterShallow = mix(waterShallow, coastAqua, shallow * SHORE_TURQUOISE);
         vec3 bodyColor = mix(waterShallow, waterDeep,
-                             1.0 - exp(-verticalDepth * 0.14));
-        vec3 absorption = exp(-thickness * vec3(0.072, 0.026, 0.013));
-        float transmission = WATER_CLARITY * exp(-thickness * 0.20)
+                             1.0 - exp(-verticalDepth * (0.14 + WATER_OPTICS * 0.055)));
+        vec3 absorption = exp(-thickness * mix(vec3(0.072, 0.026, 0.013), vec3(0.13, 0.055, 0.16), turbidity));
+        float transmission = WATER_CLARITY * exp(-thickness * (0.20 + turbidity * 0.28))
                            * (0.89 + shallow * SHORE_TURQUOISE * 0.11);
         vec3 transmitted = mix(bodyColor, scene * absorption * vec3(0.82, 1.02, 1.10), transmission);
 
@@ -172,7 +207,7 @@ void main() {
         vec3 reflection = aeroSky(reflectedDir, sunDir, frameTimeCounter);
 #ifdef AERO_REFLECTIONS
         vec3 reflViewDir = normalize(mat3(gbufferModelView) * reflectedDir);
-        vec4 hit = aeroTraceReflection(vViewPos, reflViewDir);
+        vec4 hit = aeroTraceReflection(vViewPos, reflViewDir, 0.0);
         reflection = mix(reflection, hit.rgb, hit.a * 0.89);
 #endif
         // Schlick Fresnel: transparent face-on; sky-blue mirror at low angles.
@@ -234,13 +269,16 @@ void main() {
         bool glass = vMaterial == 10013;
         bool darkGlass = vMaterial == 10022;
         bool ice = vMaterial == 10014;
+        float roughness = (glass || darkGlass) ? aeroGlassRoughness(mapped) : 0.0;
         if (glass || darkGlass || ice) {
             vec3 reflected = normalize(reflect(-worldView, N));
             vec3 reflectedSky = aeroSky(reflected, sunDir, frameTimeCounter);
+            reflectedSky = mix(reflectedSky, skyColor, roughness * 0.55);
             float facing = aeroSat(dot(N, worldView));
             float fresnel = 0.028 + 0.64 * pow(1.0 - facing, 5.0);
             float sparkle = pow(max(dot(reflect(-sunDir, N), worldView), 0.0),
-                                180.0) * smoothstep(-0.05, 0.30, sunDir.y) * overworld;
+                                mix(180.0, 12.0, roughness)) * (1.0 - roughness * 0.72)
+                          * smoothstep(-0.05, 0.30, sunDir.y) * overworld;
             float strength = (glass || darkGlass ? GLASS_SHINE : SURFACE_SHEEN);
             vec3 reflectionTint = mix(vec3(0.63, 0.91, 1.0), reflectedSky, 0.72);
             rgb += reflectionTint * fresnel * strength * 0.55;
@@ -256,7 +294,7 @@ void main() {
 #ifdef AERO_GLASS_SSR
             if ((glass || ice) && fresnel > 0.045) {
                 vec3 reflectView = normalize(mat3(gbufferModelView) * reflected);
-                vec4 hit = aeroTraceReflection(vViewPos, reflectView);
+                vec4 hit = aeroTraceReflection(vViewPos, reflectView, roughness);
                 rgb = mix(rgb, hit.rgb, hit.a * fresnel * strength * 0.44);
             }
 #endif
@@ -278,9 +316,9 @@ void main() {
         }
 #if MATERIAL_MAPS > 0
         rgb += aeroMaterialHighlight(mapped, worldView, sunDir) * overworld
-             * smoothstep(-0.05, 0.30, sunDir.y);
+             * smoothstep(-0.05, 0.30, sunDir.y) * (1.0 - roughness);
         rgb += aeroSky(reflect(-worldView, N), sunDir, frameTimeCounter)
-             * mapped.f0 * mapped.smoothness * MATERIAL_SHINE * 0.25;
+             * mapped.f0 * mapped.smoothness * MATERIAL_SHINE * 0.25 * (1.0 - roughness);
         rgb = mix(rgb, max(rgb, texel.rgb * 2.5), mapped.emission);
 #endif
         fragColor = vec4(max(rgb, vec3(0.0)), alpha);

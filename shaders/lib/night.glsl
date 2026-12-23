@@ -46,4 +46,30 @@ vec3 aeroShootingStar(vec3 ray, float time) {
     return vec3(0.67, 0.85, 1.0) * streak * facing * fade * SHOOTING_STAR_STRENGTH;
 }
 
+#ifdef AERO_PHOTO_MODE
+float aeroStarTrails(vec3 ray) {
+    // Constant latitude around a tilted celestial pole produces circular arcs.
+    const vec3 pole = vec3(0.0, 0.6, 0.8);
+    const vec3 meridian = vec3(0.0, 0.8, -0.6);
+    const float slices = 384.0;
+    vec2 grid = vec2((atan(dot(ray, meridian), ray.x) / (2.0 * AERO_PI) + 0.5) * slices,
+                     dot(ray, pole) * 90.0);
+    vec2 cell = floor(grid);
+    vec2 local = fract(grid);
+    float brightness = 0.0;
+    float trailLength = PHOTO_STAR_TRAILS * 2.4;
+    for (int i = 0; i <= 2; i++) {
+        vec2 key = vec2(mod(cell.x + float(i), slices), cell.y);
+        float chosen = smoothstep(0.975, 0.998, aeroHash(key));
+        float latitude = mix(0.18, 0.82, aeroHash(key + 35.1));
+        float along = float(i) + 0.63 - local.x;
+        float across = 1.0 - smoothstep(0.045, 0.15, abs(local.y - latitude));
+        float arc = smoothstep(-0.15, 0.02, along)
+                  * (1.0 - smoothstep(0.05, trailLength + 0.08, along));
+        brightness = max(brightness, chosen * across * arc);
+    }
+    return brightness * (1.0 - smoothstep(0.97, 0.999, abs(dot(ray, pole))));
+}
+#endif
+
 #endif

@@ -78,11 +78,20 @@ void main() {
     day *= overworld;
     float skyLight = aeroSat((vLM.y - 0.03125) / 0.9375);
     float blockLight = aeroSat((vLM.x - 0.03125) / 0.9375);
-    float ndl = max(dot(N, L), 0.0);
+    float sunFacing = dot(N, L);
+    float ndl = max(sunFacing, 0.0);
+    float foliageSun = 0.0;
+    if (flora && day > 0.01 && FOLIAGE_TRANSLUCENCY > 0.001) {
+        float backlight = smoothstep(0.08, 0.88, dot(-V, L));
+        float thinSurface = foliage ? 1.0 : (grassBlade ? 0.78 : 0.45);
+        foliageSun = thinSurface * FOLIAGE_TRANSLUCENCY * backlight
+                   * mix(0.28, 1.0, max(-sunFacing, 0.0));
+    }
     vec3 shadow = vec3(1.0);
 #if SHADOW_QUALITY > 0
-    if (day > 0.01 && skyLight > 0.10 && ndl > 0.005) {
-        shadow = aeroShadow(vWorldPos, geometricNormal, L);
+    if (day > 0.01 && skyLight > 0.10 && (ndl > 0.005 || foliageSun > 0.001)) {
+        vec3 sunSide = dot(geometricNormal, L) < 0.0 ? -geometricNormal : geometricNormal;
+        shadow = aeroShadow(vWorldPos, foliageSun > 0.001 ? sunSide : geometricNormal, L);
     }
 #endif
 
@@ -106,7 +115,7 @@ void main() {
     // the block: ambient light and colorful biome tint remain visible.
     float cloudShade = 1.0;
 #ifdef AERO_CLOUD_SHADOWS
-    if (day > 0.10 && skyLight > 0.30 && ndl > 0.01 &&
+    if (day > 0.10 && skyLight > 0.30 && (ndl > 0.01 || foliageSun > 0.001) &&
         (vWorldPos.y + cameraPosition.y) < 204.5) {
         float cloudPlane = max((205.0 - (vWorldPos.y + cameraPosition.y)) /
                                max(L.y, 0.12), 0.0);
@@ -136,12 +145,24 @@ void main() {
     vec3 base = aeroFreshGreen(texel.rgb, float(vMaterial));
     vec3 lighting = ambient + sunlight + moonLight + lampLight + aeroHandLight(vViewPos, N);
     vec3 rgb = base * lighting * mapped.ao * (1.0 - mapped.metal * 0.78);
+    float foliageExposure = smoothstep(0.34, 0.93, skyLight) * (1.0 - rainStrength * 0.78);
+    rgb += base * directSun * foliageSun * shadow * cloudShade * day * foliageExposure * 0.90;
+    float glassRoughness = 0.0;
+    if (GLASS_ROUGHNESS > 0.001 && (vMaterial == 10013 || vMaterial == 10022)) {
+        glassRoughness = aeroGlassRoughness(mapped);
+        float facing = aeroSat(abs(dot(N, V)));
+        float fresnel = 0.04 + 0.45 * pow(1.0 - facing, 5.0);
+        float glint = pow(max(dot(reflect(-L, N), V), 0.0), mix(180.0, 12.0, glassRoughness));
+        rgb += (skyColor * fresnel * 0.45 + directSun * glint * shadow * day * 0.18)
+             * glassRoughness * GLASS_SHINE * skyLight;
+    }
 #if MATERIAL_MAPS > 0
-    rgb += aeroMaterialHighlight(mapped, V, L) * directSun * day * shadow * cloudShade * skyLight;
+    rgb += aeroMaterialHighlight(mapped, V, L) * directSun * day * shadow * cloudShade
+         * skyLight * (1.0 - glassRoughness);
     vec3 reflected = aeroSky(reflect(-V, N), L, frameTimeCounter);
     vec3 fresnel = mapped.f0 + (1.0 - mapped.f0) * pow(1.0 - aeroSat(dot(N, V)), 5.0);
     rgb += reflected * fresnel * mapped.smoothness * mapped.smoothness * MATERIAL_SHINE
-         * max(skyLight * overworld, mapped.metal * 0.18);
+         * max(skyLight * overworld, mapped.metal * 0.18) * (1.0 - glassRoughness);
     rgb = mix(rgb, max(rgb, base * 2.5), mapped.emission);
 #endif
     // Snow keeps a clean icy-blue ambient tint; highlights stay white.
@@ -215,8 +236,16 @@ void main() {
              * (1.0 - rainStrength * 0.85) * (1.5 + 0.7 * aeroMorning());
     }
 
-    vec3 emitted = aeroBlockEmission(vMaterial, base);
-    if (max(max(emitted.r, emitted.g), emitted.b) > 0.0) rgb = max(rgb, base * 1.85);
+    vec3 emitted = aeroBlockEmission(vMaterial);
+    if (dot(emitted, emitted) > 0.0) {
+        float flicker = 1.0;
+        if (vMaterial == 10028 || vMaterial == 10029) {
+            vec3 cell = floor(vWorldPos + cameraPosition - geometricNormal * 0.02);
+            flicker = aeroFlameFlicker(aeroHash(cell.xz + cell.y * vec2(0.37, 0.71)) * 6.2831853);
+        }
+        rgb = max(rgb, base * (1.85 * flicker));
+        emitted *= flicker;
+    }
     emitted += base * mapped.emission;
 
     // Underwater camera: project the animated light net onto visible seabeds.
@@ -234,7 +263,8 @@ void main() {
     // retain their own material response; the deferred pass sees opaque depth.
     float puddle = 0.0;
 #if PUDDLE_QUALITY > 0 && defined(AERO_TERRAIN)
-    if (!flora && !snow && !icy && dot(emitted, emitted) < 0.001 && isEyeInWater == 0) {
+    if (!flora && !snow && !icy && vMaterial != 10002 && vMaterial != 10003
+        && dot(emitted, emitted) < 0.001 && isEyeInWater == 0) {
         vec2 worldXZ = (vWorldPos + cameraPosition).xz;
         float basin = aeroNoise(worldXZ * 0.31) * 0.72
                     + aeroNoise(worldXZ * 1.13) * 0.28;
@@ -246,5 +276,6 @@ void main() {
 #endif
     fragColor = vec4(max(rgb, vec3(0.0)), texel.a);
     surfaceData = vec4(geometricNormal * 0.5 + 0.5, puddle);
-    emissionData = vec4(emitted, 1.0);
+    float heatSource = (vMaterial == 10002 || vMaterial == 10003) ? 1.0 : 0.0;
+    emissionData = vec4(emitted, heatSource);
 }

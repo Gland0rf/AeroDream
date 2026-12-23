@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def package(output):
     files = [ROOT / "README.md", ROOT / "LICENSE"]
     allowed = {
-        "shaders": {".glsl", ".vsh", ".fsh", ".properties", ".lang"},
+        "shaders": {".glsl", ".vsh", ".fsh", ".csh", ".properties", ".lang"},
         "docs": {".md", ".html", ".png", ".jpg", ".webp"},
     }
     for directory, suffixes in allowed.items():

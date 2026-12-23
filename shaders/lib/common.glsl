@@ -46,6 +46,7 @@ float aeroFbm(vec2 p) {
 
 #include "/lib/environment.glsl"
 #include "/lib/night.glsl"
+#include "/lib/storm.glsl"
 
 // Wind-aligned cloud field sampled both by the sky and sunlit terrain.
 // Coordinate input is absolute world XZ at the shared 205-block cloud plane.
@@ -56,6 +57,11 @@ float aeroCloudCoverage(vec2 worldXZ, float time) {
     float wisps = aeroNoise(p * 3.63 - vec2(4.4, 2.8));
     float n = low * 0.57 + detail * 0.30 + wisps * 0.13;
     float threshold = mix(0.69, 0.40, CLOUD_DENSITY);
+    float storm = aeroStormStrength();
+    if (storm > 0.001) {
+        float front = aeroNoise(worldXZ * 0.0035 + vec2(time * 0.004, time * 0.002));
+        threshold -= storm * mix(0.07, 0.20, front);
+    }
     return smoothstep(threshold, threshold + 0.16, n);
 }
 
@@ -175,7 +181,8 @@ vec3 aeroSky(vec3 ray, vec3 sunDir, float time) {
     sky = mix(sky, vec3(0.73, 0.91, 1.02),
               morning * horizon * 0.095);
 
-#if defined(AERO_CLOUDS) && CLOUD_MODE == 0
+#ifdef AERO_CLOUDS
+#if CLOUD_MODE == 0
     // Clouds are pinned to a real world-space layer: their projected shadows
     // can match the visible drifting cloud masses below.
     if (ray.y > 0.025 && cameraPosition.y < 203.0) {
@@ -189,8 +196,12 @@ vec3 aeroSky(vec3 ray, vec3 sunDir, float time) {
                                 vec3(1.0, 0.83, 0.73), towardsSun),
                     twilight * 0.51);
         white = mix(white, vec3(0.68, 0.76, 0.85), rainStrength * 0.63);
+        white = mix(white, vec3(0.19, 0.25, 0.36) * (0.50 + daylight * 0.50), aeroStormStrength());
+        white += vec3(0.68, 0.80, 1.0) * aeroLightningAt(vec3(cloudXZ.x - cameraPosition.x,
+                                                               toLayer, cloudXZ.y - cameraPosition.z));
         sky = mix(sky, white, clouds * (0.67 + 0.24 * daylight));
     }
+#endif
 #endif
 
     float solar = max(dot(ray, sunDir), 0.0);
@@ -215,17 +226,22 @@ vec3 aeroSky(vec3 ray, vec3 sunDir, float time) {
         vec2 offset = fract(starUV) - 0.50;
         float chosen = smoothstep(0.9958, 0.9991, aeroHash(cell));
         float starShape = 1.0 - smoothstep(0.035, 0.19, length(offset));
-        sky += vec3(0.53, 0.69, 1.0) * chosen * starShape
-             * night * (1.0 - rainStrength) * 0.58;
+        float stars = chosen * starShape;
+#ifdef AERO_PHOTO_MODE
+        if (PHOTO_STAR_TRAILS > 0.001) stars = aeroStarTrails(ray);
+#endif
+        sky += vec3(0.53, 0.69, 1.0) * stars * night * (1.0 - rainStrength) * 0.58;
     }
 
     sky += aeroShootingStar(ray, time) * night * (1.0 - rainStrength);
 
     vec3 overcast = mix(vec3(0.71, 0.81, 0.87), vec3(0.35, 0.52, 0.69),
                         pow(height, 0.49));
+    overcast = mix(overcast, overcast * vec3(0.36, 0.45, 0.57), aeroStormStrength());
     sky = mix(sky, overcast, rainStrength * 0.74);
     vec4 volume = aeroVolumeClouds(ray, sunDir, time, 4200.0);
     sky = sky * (1.0 - volume.a) + volume.rgb;
+    sky += vec3(0.60, 0.75, 1.0) * aeroLightningAt(ray * 115.0) * (0.20 + rainStrength * 0.45);
     return max(sky, vec3(0.0));
 }
 

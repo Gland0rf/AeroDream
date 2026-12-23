@@ -10,9 +10,10 @@ FOLDERS = {"": 0, "world0": 0, "world-1": -1, "world1": 1}
 def expected_entries():
     for source in sorted((SHADERS / "program").glob("*.glsl")):
         name = source.name.removesuffix(".glsl")
+        version = 430 if name.endswith(".csh") else 330
         for folder, dimension in FOLDERS.items():
             yield SHADERS / folder / name, (
-                "#version 330 compatibility\n"
+                f"#version {version} compatibility\n"
                 f"#define AERO_DIMENSION {dimension}\n"
                 f'#include "/program/{source.name}"\n'
             )

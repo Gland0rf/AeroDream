@@ -15,6 +15,14 @@ struct AeroMaterial {
     float emission;
 };
 
+float aeroGlassRoughness(AeroMaterial material) {
+#if MATERIAL_MAPS > 0
+    return GLASS_ROUGHNESS * (1.0 - material.smoothness);
+#else
+    return GLASS_ROUGHNESS;
+#endif
+}
+
 AeroMaterial aeroReadMaterial(vec2 uv, vec3 position, vec3 geometricNormal, vec3 albedo) {
     AeroMaterial m;
     m.normal = geometricNormal;

@@ -1,6 +1,8 @@
 #ifndef AERO_HANDLIGHT_GLSL
 #define AERO_HANDLIGHT_GLSL
 
+#include "/lib/emission.glsl"
+
 uniform int heldBlockLightValue;
 uniform int heldBlockLightValue2;
 uniform int heldItemId;
@@ -20,7 +22,9 @@ vec3 aeroOneHandLight(vec3 viewPos, vec3 viewNormal, float side, int level, int 
     float reach = HANDHELD_RADIUS * clamp(float(level) / 15.0, 0.0, 1.0);
     float falloff = pow(max(0.0, 1.0 - distanceToLight / max(reach, 0.01)), 2.0);
     float diffuse = 0.20 + 0.80 * max(dot(viewNormal, delta / max(distanceToLight, 0.01)), 0.0);
-    return aeroHeldColor(item) * falloff * diffuse;
+    float flicker = 1.0;
+    if (item == 11002 || item == 11005) flicker = aeroFlameFlicker(side * 2.3);
+    return aeroHeldColor(item) * falloff * diffuse * flicker;
 }
 
 vec3 aeroHandLight(vec3 viewPos, vec3 worldNormal) {
